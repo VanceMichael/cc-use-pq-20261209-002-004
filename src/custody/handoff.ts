@@ -79,7 +79,12 @@ export class Custody {
         ...request,
         surveyFingerprint: String(latest.fingerprint),
         clearedBy: assessment.clearance?.reviewer ?? '',
-        entries: assessment.comparisons.map(({ zone, metric, delta }) => ({ zone, metric, delta })),
+        entries: assessment.comparisons.map(({ zone, metric, delta, reference }) => ({
+          zone,
+          metric,
+          delta,
+          reference: { kind: reference.kind, surveyId: reference.surveyId, observedAt: reference.observedAt },
+        })),
       }, this.key);
       this.db.query.prepare('INSERT INTO handoffs VALUES(?,?,?,?,?,?)')
         .run(request.id, requestHash, loan.id, request.surveyId, request.issuedAt, receipt);

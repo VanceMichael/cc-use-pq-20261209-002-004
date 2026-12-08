@@ -2,6 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { DeskFault, integer, token } from '../protocol/format.js';
 import { METRICS, type Metric } from '../protocol/survey.js';
 import type { Clearance } from '../conservation/assessment.js';
+import type { ApprovalInput, ApprovalPosition } from '../conservation/approvals.js';
 import type { HandoffRequest } from '../custody/handoff.js';
 import type { Institution, Instrument, LoanPlan, ZonePolicy } from '../register/catalog.js';
 import type { RegisterFilter } from './desk.js';
@@ -112,6 +113,58 @@ export function clearance(input: JsonObject): Clearance {
     institution: string(input, 'institution'),
     evidence: string(input, 'evidence'),
     decidedAt: number(input, 'decidedAt'),
+  };
+}
+
+function approvalPosition(value: unknown): ApprovalPosition {
+  if (typeof value === 'string') {
+    const [zone, metric] = value.split('/');
+    if (!zone || !metric || !METRICS.includes(metric as Metric)) {
+      throw new DeskFault('invalid', `approval position ${value} must be ZONE/metric`);
+    }
+    return { zone, metric: metric as Metric };
+  }
+  const item = object(value, 'approval position');
+  const metric = string(item, 'metric') as Metric;
+  if (!METRICS.includes(metric)) {
+    throw new DeskFault('invalid', 'unsupported approval metric');
+  }
+  return { zone: string(item, 'zone'), metric };
+}
+
+/**
+ * 解析清理批准请求。除标准字段 positions 外，兼容 zones/scope 数组以及
+ * 单个 zone+metric 的写法，便于馆际系统以不同字段名登记同一批准范围。
+ */
+export function approval(input: JsonObject): ApprovalInput {
+  const rawPositions = input.positions ?? input.zones ?? input.scope;
+  let positions: ApprovalPosition[];
+  if (Array.isArray(rawPositions)) {
+    positions = rawPositions.map(approvalPosition);
+  } else if (typeof input.zone === 'string' && typeof input.metric === 'string') {
+    positions = [approvalPosition({ zone: input.zone, metric: input.metric })];
+  } else {
+    throw new DeskFault('invalid', 'approval requires positions, zones or a single zone and metric');
+  }
+  const institution = typeof input.institution === 'string' ? input.institution
+    : typeof input.approvedBy === 'string' ? input.approvedBy
+      : typeof input.owner === 'string' ? input.owner : '';
+  if (!institution) {
+    throw new DeskFault('invalid', 'approval must name the approving institution');
+  }
+  const approvedAt = typeof input.approvedAt === 'number' ? input.approvedAt
+    : typeof input.consentedAt === 'number' ? input.consentedAt : NaN;
+  if (!Number.isSafeInteger(approvedAt)) {
+    throw new DeskFault('invalid', 'approvedAt must be an integer');
+  }
+  const evidence = typeof input.evidence === 'string' ? input.evidence : '';
+  return {
+    id: string(input, 'id'),
+    objectId: string(input, 'objectId'),
+    institution,
+    approvedAt,
+    evidence,
+    positions,
   };
 }
 

@@ -1,11 +1,20 @@
 import { createHmac } from 'node:crypto';
 import { decodeEnvelope, DeskFault, encodeEnvelope, Reader, sameDigest, token, Writer } from '../protocol/format.js';
-import { METRICS, readingKey, type Metric } from '../protocol/survey.js';
+import { METRICS, readingKey, type Metric, type ReferenceKind } from '../protocol/survey.js';
+
+/** 回执中每个位置实际引用的参照（入馆包或修护见证包）。 */
+export interface ReceiptReference {
+  kind: ReferenceKind;
+  surveyId: string;
+  observedAt: number;
+}
 
 export interface ReceiptEntry {
   zone: string;
   metric: Metric;
   delta: number;
+  /** 新格式回执必带；旧版仅含差值的条目解码为 null，按入馆参照核验。 */
+  reference: ReceiptReference | null;
 }
 
 export interface HandoffReceipt {
@@ -59,7 +68,7 @@ function readIdentity(reader: Reader): Omit<HandoffReceipt, 'entries'> {
 
 function encodeEntry(entry: ReceiptEntry): Buffer {
   const writer = new Writer();
-  writer.byte(2);
+  writer.byte(3);
   writer.string(token(entry.zone, 'zone'), 'zone', 40);
   const index = METRICS.indexOf(entry.metric);
   if (index < 0) {
@@ -67,11 +76,17 @@ function encodeEntry(entry: ReceiptEntry): Buffer {
   }
   writer.byte(index + 1);
   writer.i32(entry.delta);
+  const reference = entry.reference ?? { kind: 'arrival' as ReferenceKind, surveyId: '', observedAt: 0 };
+  writer.byte(reference.kind === 'witness' ? 2 : 1);
+  writer.string(reference.surveyId ? token(reference.surveyId, 'reference survey id') : '',
+    'reference survey id', 40, true);
+  writer.time(reference.observedAt);
   return writer.finish();
 }
 
 function decodeEntry(reader: Reader): ReceiptEntry {
-  if (reader.byte() !== 2) {
+  const tag = reader.byte();
+  if (tag !== 2 && tag !== 3) {
     throw new DeskFault('invalid', 'unexpected receipt measurement record');
   }
   const zone = token(reader.string('zone', 40), 'zone');
@@ -80,8 +95,27 @@ function decodeEntry(reader: Reader): ReceiptEntry {
     throw new DeskFault('invalid', 'receipt contains unsupported metric');
   }
   const delta = reader.i32();
+  if (tag === 2) {
+    reader.end();
+    return { zone, metric, delta, reference: null };
+  }
+  const kindByte = reader.byte();
+  if (kindByte !== 1 && kindByte !== 2) {
+    throw new DeskFault('invalid', 'receipt contains an unsupported reference kind', reader.offset - 1);
+  }
+  const referenceId = reader.string('reference survey id', 40, true);
+  const observedAt = reader.time();
   reader.end();
-  return { zone, metric, delta };
+  return {
+    zone,
+    metric,
+    delta,
+    reference: {
+      kind: kindByte === 2 ? 'witness' : 'arrival',
+      surveyId: referenceId ? token(referenceId, 'reference survey id') : '',
+      observedAt,
+    },
+  };
 }
 
 function sign(key: Buffer, data: Buffer): Buffer {

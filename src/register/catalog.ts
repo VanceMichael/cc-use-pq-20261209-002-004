@@ -143,7 +143,9 @@ export class Catalogue {
 
   authorizeSurvey(survey: DecodedSurvey, loan: LoanStatus): void {
     this.requireOpen(survey.institution);
-    if (loan.custodian !== survey.institution) {
+    // 入馆与返程检查包必须由当前保管机构提交；修护见证是检查员留下的独立
+    // 见证资料，只校验机构、仪器与批准范围，不要求提交方等于当前保管方。
+    if (survey.phase !== 'witness' && loan.custodian !== survey.institution) {
       throw new DeskFault('forbidden', 'survey came from an institution outside the custody record');
     }
     if (survey.observedAt < loan.createdAt) {
@@ -156,7 +158,32 @@ export class Catalogue {
     if (survey.observedAt < Number(instrument.valid_from) || survey.observedAt >= Number(instrument.valid_until)) {
       throw new DeskFault('conflict', 'instrument calibration does not cover the survey time');
     }
-    const expected = new Set(this.zones(loan.id).map(({ zone, metric }) => readingKey(zone, metric)));
+    const planned = new Set(this.zones(loan.id).map(({ zone, metric }) => readingKey(zone, metric)));
+    if (survey.phase === 'witness') {
+      const approved = new Set(
+        (this.db.query.prepare('SELECT zone,metric FROM approval_positions WHERE object_id=?')
+          .all(loan.id) as unknown as { zone: string; metric: Metric }[])
+          .map(row => readingKey(row.zone, row.metric)),
+      );
+      if (approved.size === 0) {
+        throw new DeskFault('conflict', 'witness packet has no recorded cleaning approval for this object');
+      }
+      for (const reading of survey.readings) {
+        const key = readingKey(reading.zone, reading.metric);
+        if (!planned.has(key)) {
+          throw new DeskFault('invalid', `witness reading ${key} is outside the loan plan`);
+        }
+        if (!approved.has(key)) {
+          throw new DeskFault('invalid', `witness reading ${key} is outside the pre-approved cleaning scope`);
+        }
+        const max = reading.metric === 'width' ? instrument.width_max : instrument.moisture_max;
+        if (reading.value > Number(max)) {
+          throw new DeskFault('invalid', `reading ${key} exceeds calibration range`);
+        }
+      }
+      return;
+    }
+    const expected = new Set(planned);
     for (const reading of survey.readings) {
       const key = readingKey(reading.zone, reading.metric);
       if (!expected.delete(key)) {

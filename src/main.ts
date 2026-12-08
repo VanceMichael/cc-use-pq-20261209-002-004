@@ -56,21 +56,47 @@ async function run(args: string[]): Promise<void> {
       return;
     }
     case 'check-pair': {
-      if (args.length !== 4) {
-        throw new Error('Usage: npm start -- check-pair RECEIPT ARRIVAL RETURN');
+      if (args.length < 4) {
+        throw new Error('Usage: npm start -- check-pair RECEIPT ARRIVAL RETURN [WITNESS ...]');
       }
       const receipt = verifyReceipt(await readOfflinePacket(args[1], MAX_PACKET + 32), loadKey());
       const arrival = decodeSurvey(await readOfflinePacket(args[2], MAX_PACKET));
       const returned = decodeSurvey(await readOfflinePacket(args[3], MAX_PACKET));
-      const result = explainReceipt(receipt, arrival, returned);
-      console.log(JSON.stringify(result, null, 2));
+      const extra = [];
+      for (const path of args.slice(4)) {
+        extra.push(decodeSurvey(await readOfflinePacket(path, MAX_PACKET)));
+      }
+      const result = explainReceipt(receipt, arrival, returned, extra);
+      console.log(JSON.stringify({
+        ...result,
+        references: receipt.entries.map(entry => ({
+          zone: entry.zone,
+          metric: entry.metric,
+          delta: entry.delta,
+          reference: entry.reference,
+        })),
+      }, null, 2));
       if (!result.consistent) {
         process.exitCode = 2;
       }
       return;
     }
+    case 'basis': {
+      if (args.length !== 2) {
+        throw new Error('Usage: npm start -- basis SURVEY_ID');
+      }
+      // 只读查询当时的判断依据；签名密钥不参与读取，用占位 32 字节满足构造校验。
+      const path = process.env.DESK_DATABASE ?? 'collection.sqlite';
+      const desk = new CollectionDesk(path, Buffer.alloc(32));
+      try {
+        console.log(JSON.stringify(desk.conservation.get(args[1]), null, 2));
+      } finally {
+        desk.close();
+      }
+      return;
+    }
     default:
-      throw new Error('Usage: npm start -- serve | verify RECEIPT | inspect-survey SURVEY | check-pair RECEIPT ARRIVAL RETURN');
+      throw new Error('Usage: npm start -- serve | verify RECEIPT | inspect-survey SURVEY | check-pair RECEIPT ARRIVAL RETURN [WITNESS ...] | basis SURVEY_ID');
   }
 }
 

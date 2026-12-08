@@ -1,3 +1,4 @@
+import { Approvals } from '../conservation/approvals.js';
 import { Conservation } from '../conservation/assessment.js';
 import { Custody } from '../custody/handoff.js';
 import { Catalogue } from '../register/catalog.js';
@@ -24,6 +25,9 @@ export class CollectionDesk {
   readonly conservation: Conservation;
   readonly intake: Intake;
   readonly custody: Custody;
+  readonly approvals: Approvals;
+  /** /treatments 是批准登记的语义别名。 */
+  readonly treatments: Approvals;
   private readonly db: CollectionDatabase;
 
   constructor(location: string, key: Buffer) {
@@ -33,6 +37,8 @@ export class CollectionDesk {
       this.conservation = new Conservation(this.db, this.catalogue);
       this.intake = new Intake(this.db, this.catalogue, this.conservation);
       this.custody = new Custody(this.db, this.catalogue, this.conservation, key);
+      this.approvals = new Approvals(this.db, this.catalogue);
+      this.treatments = this.approvals;
     } catch (error) {
       this.db.close();
       throw error;
@@ -51,6 +57,7 @@ export class CollectionDesk {
       return {
         loan,
         zones: this.catalogue.zones(id),
+        approvals: this.approvals.list(id),
         surveys,
         assessment,
         handoff: handoff ?? null,

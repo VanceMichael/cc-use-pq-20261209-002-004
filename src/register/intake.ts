@@ -59,11 +59,12 @@ export class Intake {
         insert.run(survey.id, reading.zone, reading.metric, reading.value);
       }
       const assessment = arrival ? this.conservation.assess(survey, arrival) : null;
-      if (!arrival) {
+      if (!arrival && survey.phase !== 'witness') {
         this.db.query.prepare("UPDATE objects SET status='held' WHERE id=?").run(loan.id);
       }
-      this.db.log(loan.id, survey.phase === 'arrival' ? 'arrival-recorded' : 'return-measured',
-        survey.id, survey.observedAt);
+      const action = survey.phase === 'arrival' ? 'arrival-recorded'
+        : survey.phase === 'witness' ? 'witness-recorded' : 'return-measured';
+      this.db.log(loan.id, action, survey.id, survey.observedAt);
       return { survey: summary(survey), assessment, repeated: false };
     });
   }
@@ -75,11 +76,22 @@ export class Intake {
       }
       return null;
     }
+    const arrival = this.db.query.prepare("SELECT id,observed_at FROM surveys WHERE object_id=? AND phase='arrival'")
+      .get(loan.id) as { id: string; observed_at: number } | undefined;
+    if (survey.phase === 'witness') {
+      // 见证是修护完成时的资料，必须晚于入馆观察；它不改变物件阶段，
+      // 也不受返程时间线顺序约束（文件可能迟于撤展包上传）。
+      if (!arrival) {
+        throw new DeskFault('conflict', 'a witness requires the recorded arrival survey');
+      }
+      if (survey.observedAt <= Number(arrival.observed_at)) {
+        throw new DeskFault('conflict', 'witness observation must follow the arrival reading');
+      }
+      return null;
+    }
     if (loan.status !== 'held') {
       throw new DeskFault('conflict', 'return measurements require a held object');
     }
-    const arrival = this.db.query.prepare("SELECT id,observed_at FROM surveys WHERE object_id=? AND phase='arrival'")
-      .get(loan.id);
     if (!arrival || survey.observedAt <= Number(arrival.observed_at)) {
       throw new DeskFault('conflict', 'return measurements must follow the arrival survey');
     }

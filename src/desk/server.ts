@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { DeskFault, MAX_PACKET, type FaultCode } from '../protocol/format.js';
 import { CollectionDesk } from './desk.js';
-import { body, clearance, handoff, institution, instrument, jsonBody, loan, numericParameter,
+import { body, approval, clearance, handoff, institution, instrument, jsonBody, loan, numericParameter,
   registerFilter } from './http-input.js';
 
 const failureStatus: Record<FaultCode, number> = {
@@ -50,6 +50,10 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
     if (path === '/loans') {
       return send(res, 200, desk.register(registerFilter(url.searchParams)));
     }
+    if (path === '/approvals' || path === '/treatments') {
+      const objectId = url.searchParams.get('objectId') ?? undefined;
+      return send(res, 200, desk.approvals.list(objectId));
+    }
     const loanId = pathId(path, /^\/loans\/([^/]+)$/);
     if (loanId) {
       return send(res, 200, desk.lookup(loanId));
@@ -59,6 +63,10 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
       const after = numericParameter(url.searchParams, 'after', 0, 0, Number.MAX_SAFE_INTEGER);
       const limit = numericParameter(url.searchParams, 'limit', 50, 1, 200);
       return send(res, 200, desk.history(history, after, limit));
+    }
+    const surveyAssessment = pathId(path, /^\/surveys\/([^/]+)\/assessment$/);
+    if (surveyAssessment) {
+      return send(res, 200, desk.conservation.get(surveyAssessment));
     }
     const surveyId = pathId(path, /^\/surveys\/([^/]+)\/packet$/);
     if (surveyId) {
@@ -84,6 +92,11 @@ async function route(desk: CollectionDesk, req: IncomingMessage, res: ServerResp
       const input = loan(await jsonBody(req));
       desk.catalogue.addLoan(input);
       return send(res, 201, { id: input.id });
+    }
+    if (path === '/approvals' || path === '/treatments') {
+      const input = approval(await jsonBody(req));
+      const result = desk.approvals.register(input);
+      return send(res, result.repeated ? 200 : 201, result);
     }
     if (path === '/surveys') {
       const input = await body(req, MAX_PACKET, 'application/octet-stream');

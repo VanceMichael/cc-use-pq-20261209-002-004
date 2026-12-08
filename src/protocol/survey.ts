@@ -2,7 +2,13 @@ import { decodeEnvelope, DeskFault, encodeEnvelope, integer, Reader, token, Writ
 
 export const METRICS = ['width', 'moisture'] as const;
 export type Metric = typeof METRICS[number];
-export type Phase = 'arrival' | 'return';
+/**
+ * arrival: 入馆读数；return: 撤展（返程）读数；
+ * witness: 修护完成时检查员提交的见证资料，观察时间落在入馆与返程之间。
+ */
+export type Phase = 'arrival' | 'return' | 'witness';
+/** 返程比较中某个位置实际引用的参照种类：入馆状态或修护见证读数。 */
+export type ReferenceKind = 'arrival' | 'witness';
 
 export interface Reading {
   zone: string;
@@ -35,10 +41,10 @@ function header(survey: Survey): Buffer {
   writer.string(token(survey.objectId, 'object id'), 'object id', 40);
   writer.string(token(survey.institution, 'institution'), 'institution', 40);
   writer.string(token(survey.instrument, 'instrument'), 'instrument', 40);
-  if (survey.phase !== 'arrival' && survey.phase !== 'return') {
+  if (survey.phase !== 'arrival' && survey.phase !== 'return' && survey.phase !== 'witness') {
     throw new DeskFault('invalid', 'unsupported survey phase');
   }
-  writer.byte(survey.phase === 'arrival' ? 1 : 2);
+  writer.byte(survey.phase === 'arrival' ? 1 : survey.phase === 'return' ? 2 : 3);
   writer.time(survey.observedAt);
   return writer.finish();
 }
@@ -52,12 +58,16 @@ function readHeader(reader: Reader): Omit<Survey, 'readings'> {
   const institution = token(reader.string('institution', 40), 'institution');
   const instrument = token(reader.string('instrument', 40), 'instrument');
   const phase = reader.byte();
-  if (phase !== 1 && phase !== 2) {
+  if (phase !== 1 && phase !== 2 && phase !== 3) {
     throw new DeskFault('invalid', 'unsupported survey phase', reader.offset - 1);
   }
   const observedAt = reader.time();
   reader.end();
-  return { id, objectId, institution, instrument, phase: phase === 1 ? 'arrival' : 'return', observedAt };
+  return {
+    id, objectId, institution, instrument,
+    phase: phase === 1 ? 'arrival' : phase === 2 ? 'return' : 'witness',
+    observedAt,
+  };
 }
 
 function packReading(reading: Reading): Buffer {
